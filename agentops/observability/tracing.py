@@ -8,6 +8,7 @@ from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor, ConsoleSpanExporter
+from agentops import __version__
 from agentops.config import settings
 
 logger = logging.getLogger("agentops.observability")
@@ -49,7 +50,7 @@ def init_tracer_provider() -> TracerProvider:
 
     resource = Resource.create({
         "service.name": "agentops-sre",
-        "service.version": "0.8.1",
+        "service.version": __version__,
         "deployment.environment": os.getenv("ENVIRONMENT", "local"),
     })
 

@@ -10,11 +10,13 @@ import uuid
 from flask import Flask, jsonify, render_template, request, Response
 import requests
 
+from agentops import __version__
 from agentops.alerts import AlertmanagerReceiver
 from agentops.clients.kubernetes import KubernetesInvestigationClient
 from agentops.clients.loki import LokiClient
 from agentops.clients.prometheus import PrometheusClient
 from agentops.config import settings
+from agentops.correlation import CorrelationService, CorrelationStore
 from agentops.incident.models import IncidentReport
 from agentops.incident.orchestrator import IncidentOrchestrator as IncidentWorkflowManager
 from agentops.worker import (
@@ -92,6 +94,7 @@ def create_app(
     workflow_manager: Optional[IncidentWorkflowManager] = None,
     job_store: Optional[JobStore] = None,
     start_worker: Optional[bool] = None,
+    correlation_service: Optional[CorrelationService] = None,
 ) -> Flask:
     base_dir = os.path.abspath(os.path.dirname(__file__))
     template_dir = os.path.join(base_dir, "templates")
@@ -106,7 +109,9 @@ def create_app(
     workflow = workflow_manager or IncidentWorkflowManager()
     store = job_store or JobStore()
     worker = InvestigationWorker(job_store=store, workflow_manager=workflow)
-    receiver = AlertmanagerReceiver(job_store=store)
+    corr_store = correlation_service.store if correlation_service else CorrelationStore(db_path=store.db_path)
+    corr_service = correlation_service or CorrelationService(store=corr_store)
+    receiver = AlertmanagerReceiver(job_store=store, correlation_service=corr_service)
 
     is_testing = os.getenv("PYTEST_CURRENT_TEST") is not None
     should_start = start_worker if start_worker is not None else (settings.IN_PROCESS_WORKER and not is_testing)
@@ -116,12 +121,14 @@ def create_app(
     app.workflow_manager = workflow
     app.job_store = store
     app.worker = worker
+    app.correlation_store = corr_store
+    app.correlation_service = corr_service
     app.receiver = receiver
     project_root = os.path.dirname(os.path.dirname(base_dir))
 
     @app.route("/")
     def index():
-        return render_template("index.html")
+        return render_template("index.html", app_version=__version__)
 
     @app.route("/api/status", methods=["GET"])
     def get_status():
@@ -181,7 +188,7 @@ def create_app(
         return jsonify(
             {
                 "status": "ok",
-                "version": "0.8.1",
+                "version": __version__,
                 "components": {
                     "kubernetes": {
                         "connected": k8s_connected,
@@ -1048,6 +1055,160 @@ def create_app(
             "direct_url": direct_url,
             "embed_url": embed_url,
         }), 200
+
+    # ==================== v0.10.0 INCIDENT CORRELATION API ====================
+
+    @app.route("/api/correlation/run", methods=["POST"])
+    def run_correlation():
+        payload = request.get_json(silent=True) or {}
+        raw_namespaces = payload.get("namespaces")
+        namespaces: Optional[List[str]] = None
+        if raw_namespaces is not None:
+            if not isinstance(raw_namespaces, list):
+                return jsonify({"status": "error", "error": "'namespaces' must be a list of Kubernetes namespace names"}), 400
+            try:
+                namespaces = [validate_k8s_name(str(ns), "namespace") for ns in raw_namespaces if str(ns).strip()]
+            except ValueError as ve:
+                return jsonify({"status": "error", "error": str(ve)}), 400
+
+        window_seconds = payload.get("window_seconds")
+        if window_seconds is not None:
+            try:
+                window_seconds = max(30, min(int(window_seconds), 86400))
+            except (TypeError, ValueError):
+                return jsonify({"status": "error", "error": "'window_seconds' must be an integer"}), 400
+
+        lookback_seconds = payload.get("lookback_seconds")
+        if lookback_seconds is not None:
+            try:
+                lookback_seconds = max(60, min(int(lookback_seconds), 86400))
+            except (TypeError, ValueError):
+                return jsonify({"status": "error", "error": "'lookback_seconds' must be an integer"}), 400
+
+        collect_live = bool(payload.get("collect_live", True))
+        try:
+            summary = corr_service.run_correlation(
+                namespaces=namespaces,
+                lookback_seconds=lookback_seconds,
+                window_seconds=window_seconds,
+                collect_live=collect_live,
+            )
+            return jsonify({"status": "ok", **summary.model_dump()}), 200
+        except Exception as e:
+            logger.exception("Incident correlation run failed")
+            return jsonify({"status": "error", "error": f"Correlation run failed: {str(e)}"}), 500
+
+    @app.route("/api/incidents/clusters", methods=["GET"])
+    def list_incident_clusters():
+        status_filter = request.args.get("status")
+        severity_filter = request.args.get("severity")
+        service_filter = request.args.get("service")
+        namespace_filter = request.args.get("namespace")
+        limit = request.args.get("limit", default=50, type=int)
+
+        if namespace_filter:
+            try:
+                namespace_filter = validate_k8s_name(namespace_filter, "namespace")
+            except ValueError as ve:
+                return jsonify({"status": "error", "error": str(ve)}), 400
+
+        clusters = corr_store.list_clusters(
+            status=status_filter,
+            severity=severity_filter,
+            service=service_filter,
+            namespace=namespace_filter,
+            limit=max(1, min(limit, 200)),
+        )
+        return jsonify({
+            "status": "ok",
+            "clusters": [c.model_dump() for c in clusters],
+            "count": len(clusters),
+        }), 200
+
+    @app.route("/api/incidents/clusters/<incident_id>", methods=["GET"])
+    def get_incident_cluster_detail(incident_id: str):
+        cluster = corr_store.get_cluster(incident_id, include_signals=True)
+        if not cluster:
+            return jsonify({"status": "error", "error": f"Incident cluster '{incident_id}' not found"}), 404
+        return jsonify({"status": "ok", "cluster": cluster.model_dump()}), 200
+
+    @app.route("/api/incidents/signals", methods=["GET"])
+    def list_incident_signals():
+        source_filter = request.args.get("source")
+        namespace_filter = request.args.get("namespace")
+        workload_filter = request.args.get("workload")
+        service_filter = request.args.get("service")
+        limit = request.args.get("limit", default=100, type=int)
+
+        signals = corr_store.list_signals(
+            source=source_filter,
+            namespace=namespace_filter,
+            workload=workload_filter,
+            service=service_filter,
+            limit=max(1, min(limit, 500)),
+        )
+        return jsonify({
+            "status": "ok",
+            "signals": [s.model_dump() for s in signals],
+            "count": len(signals),
+        }), 200
+
+    @app.route("/api/incidents/deployments", methods=["GET"])
+    def list_deployment_events():
+        namespace_filter = request.args.get("namespace")
+        workload_filter = request.args.get("workload")
+        limit = request.args.get("limit", default=50, type=int)
+
+        deployments = corr_store.list_deployment_events(
+            namespace=namespace_filter,
+            workload=workload_filter,
+            limit=max(1, min(limit, 200)),
+        )
+        return jsonify({
+            "status": "ok",
+            "deployments": [d.model_dump() for d in deployments],
+            "count": len(deployments),
+        }), 200
+
+    @app.route("/api/correlation/stream", methods=["GET"])
+    def stream_correlation_events():
+        last_id_header = request.headers.get("Last-Event-ID")
+        after_id = None
+        if last_id_header and last_id_header.isdigit():
+            after_id = int(last_id_header)
+        elif request.args.get("after"):
+            try:
+                after_id = int(request.args.get("after"))
+            except ValueError:
+                pass
+
+        max_seconds = request.args.get("max_seconds", default=300, type=int)
+        max_seconds = max(1, min(max_seconds, 600))
+
+        def generate_corr_sse():
+            nonlocal after_id
+            start_stream = time.time()
+            last_ping = time.time()
+            while time.time() - start_stream < max_seconds:
+                events = corr_store.get_events(after_id=after_id, limit=50)
+                for ev in events:
+                    after_id = ev.event_id
+                    data = json.dumps(ev.model_dump())
+                    yield f"id: {ev.event_id}\nevent: {ev.event_type}\ndata: {data}\n\n"
+                if time.time() - last_ping >= 10.0:
+                    yield ": ping\n\n"
+                    last_ping = time.time()
+                time.sleep(0.5)
+
+        return Response(
+            generate_corr_sse(),
+            mimetype="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "Connection": "keep-alive",
+            },
+        )
 
     return app
 

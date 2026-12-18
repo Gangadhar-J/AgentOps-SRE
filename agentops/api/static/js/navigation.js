@@ -11,6 +11,7 @@ const sectionMap = {
   approvals: { tab: 'navTabApprovals', sec: 'sectionApprovals' },
   dashboards: { tab: 'navTabDashboards', sec: 'sectionDashboards' },
   alerts: { tab: 'navTabAlerts', sec: 'sectionAlerts' },
+  clusters: { tab: 'navTabClusters', sec: 'sectionClusters' },
   evaluation: { tab: 'navTabEvaluation', sec: 'sectionEvaluation' },
   diagnostics: { tab: 'navTabDiagnostics', sec: 'sectionDiagnostics' },
 };
@@ -51,6 +52,9 @@ export function switchSection(sectionId) {
     if (window.initDashboards) window.initDashboards();
   } else if (sectionId === 'alerts') {
     if (window.loadAlertsHistory) window.loadAlertsHistory();
+  } else if (sectionId === 'clusters') {
+    if (window.loadIncidentClusters) window.loadIncidentClusters();
+    if (window.connectCorrelationStream) window.connectCorrelationStream();
   } else if (sectionId === 'diagnostics') {
     if (window.fetchStatus) window.fetchStatus();
   }

@@ -285,9 +285,86 @@ class KubernetesInvestigationClient:
                     "message": item.get("message", ""),
                     "object_kind": involved.get("kind"),
                     "object_name": obj_name,
+                    "object_uid": involved.get("uid"),
+                    "namespace": involved.get("namespace", namespace),
                     "count": item.get("count", 1),
                     "last_timestamp": ts_str,
+                    "first_timestamp": item.get("firstTimestamp") or item.get("metadata", {}).get("creationTimestamp") or ts_str,
                 })
             return warning_events[-limit:]
         except Exception:
             return []
+
+    def get_deployment_rollouts(self, namespace: str) -> List[Dict[str, Any]]:
+        """
+        Discover deployment revisions and rollout timestamps (Strictly Read-Only).
+        Combines Deployment metadata with owned ReplicaSet revision/creation timestamps.
+        """
+        dep_data = self._run_read_only_cmd(["kubectl", "get", "deployments", "-n", namespace, "-o", "json"])
+        deployments = dep_data.get("items", [])
+
+        rs_by_deployment: Dict[str, List[Dict[str, Any]]] = {}
+        try:
+            rs_data = self._run_read_only_cmd(["kubectl", "get", "replicasets", "-n", namespace, "-o", "json"])
+            for rs in rs_data.get("items", []):
+                meta = rs.get("metadata", {})
+                owners = meta.get("ownerReferences", [])
+                owner_name = next((o.get("name") for o in owners if o.get("kind") == "Deployment"), None)
+                if owner_name:
+                    rs_by_deployment.setdefault(owner_name, []).append(rs)
+        except Exception as e:
+            logger.debug(f"Could not read ReplicaSets in namespace '{namespace}': {e}")
+
+        rollouts: List[Dict[str, Any]] = []
+        for dep in deployments:
+            meta = dep.get("metadata", {})
+            spec = dep.get("spec", {})
+            dep_name = meta.get("name")
+            if not dep_name:
+                continue
+
+            annotations = meta.get("annotations", {})
+            dep_revision = annotations.get("deployment.kubernetes.io/revision", "unknown")
+            labels = meta.get("labels", {})
+            service_label = labels.get("app") or labels.get("service") or dep_name
+
+            containers = spec.get("template", {}).get("spec", {}).get("containers", [])
+            primary_image = containers[0].get("image") if containers else None
+
+            dep_rs_list = rs_by_deployment.get(dep_name, [])
+            if dep_rs_list:
+                # Pick active/latest ReplicaSet matching current revision or newest creationTimestamp
+                dep_rs_list.sort(
+                    key=lambda r: (
+                        r.get("metadata", {}).get("annotations", {}).get("deployment.kubernetes.io/revision", "") == dep_revision,
+                        r.get("metadata", {}).get("creationTimestamp", ""),
+                    ),
+                    reverse=True,
+                )
+                latest_rs = dep_rs_list[0]
+                rs_meta = latest_rs.get("metadata", {})
+                rs_containers = latest_rs.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
+                rollout_ts = rs_meta.get("creationTimestamp") or meta.get("creationTimestamp")
+                revision = rs_meta.get("annotations", {}).get("deployment.kubernetes.io/revision", dep_revision)
+                image = rs_containers[0].get("image") if rs_containers else primary_image
+                deployment_id = f"{namespace}/{dep_name}/{rs_meta.get('name', dep_name)}"
+                rs_uid = rs_meta.get("uid") or meta.get("uid")
+            else:
+                rollout_ts = meta.get("creationTimestamp")
+                revision = dep_revision
+                image = primary_image
+                deployment_id = f"{namespace}/{dep_name}"
+                rs_uid = meta.get("uid")
+
+            rollouts.append({
+                "deployment_id": deployment_id,
+                "deployment_name": dep_name,
+                "namespace": namespace,
+                "service": service_label,
+                "revision": str(revision),
+                "image": image,
+                "timestamp": rollout_ts,
+                "uid": rs_uid,
+                "labels": labels,
+            })
+        return rollouts

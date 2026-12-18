@@ -46,6 +46,28 @@ class PrometheusClient:
             logger.error(f"Prometheus query failed for '{query}': {str(e)}")
             raise
 
+    def get_firing_alerts(self) -> list[Dict[str, Any]]:
+        """
+        Retrieve currently firing alerts from Prometheus (/api/v1/alerts).
+        Strictly read-only. Raises on transport/HTTP errors so callers can
+        report genuine source unavailability.
+        """
+        try:
+            res = requests.get(
+                f"{self.base_url}/api/v1/alerts",
+                timeout=self.timeout,
+            )
+            res.raise_for_status()
+            data = res.json()
+            if data.get("status") != "success":
+                logger.warning(f"Prometheus alerts returned status: {data.get('status')}")
+                return []
+            alerts = data.get("data", {}).get("alerts", [])
+            return [a for a in alerts if str(a.get("state", "")).lower() == "firing"]
+        except Exception as e:
+            logger.error(f"Prometheus firing alerts query failed: {str(e)}")
+            raise
+
     def get_http_error_rate(self, app: str, namespace: str = "demo", duration: str = "2m") -> Optional[float]:
         """
         Calculate error rate percentage from real http_requests_total (status 5xx / total requests * 100).

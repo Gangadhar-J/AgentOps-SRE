@@ -65,6 +65,12 @@ import {
   updateDashboardFrame,
 } from './dashboards.js';
 import { loadAlertsHistory, sendTestAlert } from './alerts.js';
+import {
+  loadIncidentClusters,
+  runCorrelationNow,
+  viewIncidentCluster,
+  connectCorrelationStream,
+} from './correlation.js';
 
 // ==================== BIND TO WINDOW FOR HTML EVENT ATTRIBUTES ====================
 // Navigation
@@ -134,6 +140,12 @@ window.updateDashboardFrame = updateDashboardFrame;
 window.loadAlertsHistory = loadAlertsHistory;
 window.sendTestAlert = sendTestAlert;
 
+// Incident Correlation Engine (v0.10.0)
+window.loadIncidentClusters = loadIncidentClusters;
+window.runCorrelationNow = runCorrelationNow;
+window.viewIncidentCluster = viewIncidentCluster;
+window.connectCorrelationStream = connectCorrelationStream;
+
 // Global Utilities
 window.escapeHtml = escapeHtml;
 window.formatTime = formatTime;
@@ -194,6 +206,7 @@ async function initApp() {
   try { await fetchLLMHistory(); } catch (e) { console.debug('fetchLLMHistory error:', e); }
   try { await initDashboards(); } catch (e) { console.debug('initDashboards error:', e); }
   try { await loadAlertsHistory(); } catch (e) { console.debug('loadAlertsHistory error:', e); }
+  try { await loadIncidentClusters(); } catch (e) { console.debug('loadIncidentClusters error:', e); }
 
   // Check and resume any running investigation
   try { await resumeActiveInvestigation(); } catch (e) { console.debug('resumeActiveInvestigation error:', e); }

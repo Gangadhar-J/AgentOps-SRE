@@ -71,6 +71,13 @@ class Settings:
     OTEL_ENABLED: bool = os.getenv("OTEL_ENABLED", "true").lower().strip() in ("1", "true", "yes")
     OTEL_EXPORTER_OTLP_ENDPOINT: str = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 
+    # Incident Correlation Engine (v0.10.0)
+    CLUSTER_NAME: str = os.getenv("AGENTOPS_CLUSTER_NAME", "local-cluster")
+    CORRELATION_WINDOW_SECONDS: int = int(os.getenv("CORRELATION_WINDOW_SECONDS", "600"))
+    CORRELATION_LOOKBACK_SECONDS: int = int(os.getenv("CORRELATION_LOOKBACK_SECONDS", "900"))
+    CORRELATION_MAX_SIGNALS: int = int(os.getenv("CORRELATION_MAX_SIGNALS", "200"))
+    DEPLOYMENT_CORRELATION_WINDOW_SECONDS: int = int(os.getenv("DEPLOYMENT_CORRELATION_WINDOW_SECONDS", "1800"))
+
     def __init__(self):
         self.AGENTOPS_HOST = os.getenv("AGENTOPS_HOST", "127.0.0.1")
         self.AGENTOPS_PORT = int(os.getenv("AGENTOPS_PORT", "8000"))
@@ -114,6 +121,11 @@ class Settings:
         self.LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper().strip()
         self.OTEL_ENABLED = os.getenv("OTEL_ENABLED", "true").lower().strip() in ("1", "true", "yes")
         self.OTEL_EXPORTER_OTLP_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+        self.CLUSTER_NAME = os.getenv("AGENTOPS_CLUSTER_NAME", "local-cluster")
+        self.CORRELATION_WINDOW_SECONDS = int(os.getenv("CORRELATION_WINDOW_SECONDS", "600"))
+        self.CORRELATION_LOOKBACK_SECONDS = int(os.getenv("CORRELATION_LOOKBACK_SECONDS", "900"))
+        self.CORRELATION_MAX_SIGNALS = int(os.getenv("CORRELATION_MAX_SIGNALS", "200"))
+        self.DEPLOYMENT_CORRELATION_WINDOW_SECONDS = int(os.getenv("DEPLOYMENT_CORRELATION_WINDOW_SECONDS", "1800"))
 
     def ensure_directories(self) -> None:
         """Create runtime data directories with appropriate permissions."""

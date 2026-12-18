@@ -9,6 +9,8 @@
   --text-muted: #6b7280;
   --primary: #3b82f6;
   --primary-hover: #2563eb;
+  --accent: #60a5fa;
+  --accent-hover: #93c5fd;
   --success: #10b981;
   --success-hover: #059669;
   --warning: #f59e0b;
@@ -1726,4 +1728,36 @@ input[type="text"]:focus, select:focus {
 
 .text-xxs {
   font-size: 0.7rem;
+}
+
+/* High-contrast accent links & text on dark panels */
+.text-accent,
+a.text-accent,
+a.text-accent:link,
+a.text-accent:visited {
+  color: var(--accent, #60a5fa);
+  text-decoration: none;
+}
+
+a.text-accent:hover,
+a.text-accent:focus-visible {
+  color: var(--accent-hover, #93c5fd);
+  text-decoration: underline;
+}
+
+/* v0.10.0 Incident Correlation Engine styles */
+.corr-row-selected {
+  background-color: rgba(56, 189, 248, 0.08);
+}
+
+.corr-reasons-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--text-secondary, #cbd5e1);
+}
+
+.corr-reasons-list li {
+  margin-bottom: 0.35rem;
 }

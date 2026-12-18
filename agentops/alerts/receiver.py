@@ -29,8 +29,9 @@ class AlertmanagerReceiver:
     to durable asynchronous investigation jobs without running synchronous inference.
     """
 
-    def __init__(self, job_store: Optional[JobStore] = None):
+    def __init__(self, job_store: Optional[JobStore] = None, correlation_service: Optional[Any] = None):
         self.job_store = job_store or JobStore()
+        self.correlation_service = correlation_service
 
     def validate_auth(self, headers: Dict[str, str], query_token: Optional[str] = None) -> bool:
         """
@@ -161,7 +162,23 @@ class AlertmanagerReceiver:
                 )
                 continue
 
-            # 3. Deduplication & Active Job Check
+            # 3. Best-effort non-blocking signal ingestion into Correlation Engine (never triggers remediation)
+            if self.correlation_service is not None:
+                try:
+                    starts_at = getattr(item, "startsAt", None) if hasattr(item, "startsAt") else item.get("startsAt")
+                    gen_url = getattr(item, "generatorURL", None) if hasattr(item, "generatorURL") else item.get("generatorURL")
+                    self.correlation_service.ingest_alert_signal(
+                        status=item_status,
+                        labels=labels,
+                        annotations=annotations,
+                        starts_at=starts_at,
+                        fingerprint=fingerprint,
+                        generator_url=gen_url,
+                    )
+                except Exception as corr_err:
+                    logger.warning(f"Non-fatal correlation ingestion failed for alert '{alert_name}': {corr_err}")
+
+            # 4. Deduplication & Active Job Check
             dedup_result = self._check_deduplication_and_enqueue(
                 alert_name=alert_name,
                 namespace=namespace,

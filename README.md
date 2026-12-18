@@ -4,7 +4,18 @@
 
 ---
 
-## Current Release: v0.8.1 (Reliability & Test-Isolation Hardening)
+## Current Release: v0.10.0 (Deterministic Incident Correlation Engine)
+
+**AgentOps-SRE v0.10.0** adds a deterministic, explainable **Incident Correlation Engine** (`agentops/correlation/`) that groups related signals from **Prometheus**, **Loki**, and **Kubernetes** into durable SQLite-backed **IncidentClusters** while preserving every original signal, evidence reference, and temporal deployment association (explicitly distinguishing temporal proximity from confirmed causation).
+
+- **🧩 Deterministic Grouping**: Correlates signals strictly within the same cluster and configurable time window (`CORRELATION_WINDOW_SECONDS`, default `600s`) by `(namespace, workload)`, `service`, or explicit dependency edges. Unrelated services never merge merely due to simultaneous timestamps.
+- **📥 Real Read-Only Collection & Deduplication**: Reuses `PrometheusClient.get_firing_alerts()`, `LokiClient.query_range()` (with error-pattern fingerprinting), and read-only `KubernetesInvestigationClient` (`get pods`, `get events`, `get deployments/replicasets`).
+- **🚀 Deployment-Event Temporal Association**: Links nearby deployment revisions as `PRECEDED_INCIDENT`, `CONCURRENT_WITH_INCIDENT`, or `FOLLOWED_INCIDENT` with `causation_confirmed=False`.
+- **🗄️ Durable SQLite Storage & SSE**: Adds indexed `incident_signals`, `incident_clusters`, `incident_cluster_signals`, `deployment_events`, `incident_cluster_deployments`, and `correlation_events` tables to `data/agentops.db`, plus REST endpoints (`/api/correlation/run`, `/api/incidents/clusters`, `/api/incidents/signals`, `/api/incidents/deployments`) and SSE streaming (`/api/correlation/stream`).
+- **🖥️ Operator Console Integration**: Adds the **Incident Clusters** tab with filtering, explainable correlation reasons, deployment links, original signals, and one-click handoff to the standard investigation workflow.
+- See [`docs/architecture/v0.10-incident-correlation-engine.md`](docs/architecture/v0.10-incident-correlation-engine.md) and [`docs/v0.10.0-release-readiness-report.md`](docs/v0.10.0-release-readiness-report.md).
+
+### Previous Release: v0.8.1 (Reliability & Test-Isolation Hardening)
 
 **AgentOps-SRE v0.8.1** builds on the event-driven investigation platform of v0.8.0 by delivering **complete test-isolation hardening, formal test categorization, and worker lease reliability**:
 

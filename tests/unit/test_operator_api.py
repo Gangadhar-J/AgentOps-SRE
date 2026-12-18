@@ -50,11 +50,13 @@ def test_index_page(client):
 
 
 def test_get_status_endpoint(client):
+    from agentops import __version__
+
     res = client.get("/api/status")
     assert res.status_code == 200
     data = res.get_json()
     assert data["status"] == "ok"
-    assert data["version"].startswith("0.8")
+    assert data["version"] == __version__
     assert "cluster" in data
     assert "components" in data
     assert "pending_approvals" in data
@@ -232,19 +234,34 @@ def test_eval_summary_endpoint(client):
 
 
 def test_index_single_entrypoint_and_queue_dom(client):
+    from agentops import __version__
+
     res = client.get("/")
     assert res.status_code == 200
     html = res.data.decode("utf-8")
 
-    # Authoritative entrypoint verification
-    assert '<script type="module" src="/static/js/app.js?v=0.9.0"></script>' in html
+    # Authoritative entrypoint & version consistency verification
+    assert f'<script type="module" src="/static/js/app.js?v={__version__}"></script>' in html
     assert '<script src="/static/app.js' not in html
+    assert f"(v{__version__})" in html
+    assert f"v{__version__} (Incident Correlation Engine" in html
+
+    # Verify /api/status reports the exact same authoritative version
+    status_res = client.get("/api/status")
+    assert status_res.status_code == 200
+    assert status_res.get_json()["version"] == __version__
 
     # Active & Recent Investigations Queue DOM elements
     assert 'id="investigationsQueueCard"' in html
     assert 'id="investigationsQueueBody"' in html
     assert 'id="investigationsQueueCount"' in html
     assert "loadInvestigationsQueue()" in html
+
+    # Incident Correlation Engine DOM elements (v0.10.0)
+    assert 'id="navTabClusters"' in html
+    assert 'id="sectionClusters"' in html
+    assert 'id="incidentClustersBody"' in html
+    assert 'id="btnRunCorrelation"' in html
 
 
 def test_investigations_queue_api(test_app, client):
